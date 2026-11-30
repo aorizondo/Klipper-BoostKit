@@ -27,6 +27,27 @@ SCENARIOS.tele = [
   { shot: 'tele-1600x900', full: false },
   { shot: 'tele-full' },
 ]
+SCENARIOS.check = [
+  { js: `[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Motores')?.click(); 'ok'` },
+  { wait: 400 },
+  { js: `document.body.innerText.split('TEMPERATURAS')[0].split('MOVIMIENTO').pop().slice(0,400)` },
+]
+SCENARIOS.tabs = [
+  { js: `localStorage.setItem('bk.tele', JSON.stringify({visible:['temp','vel'],minutes:5})); location.reload(); 'ok'` },
+  { wait: 2000 },
+  { js: `[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Movimiento')?.click(); 'ok'` },
+  { wait: 300 },
+  { shot: 'tab-mov', full: false },
+  { js: `[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Motores')?.click(); 'ok'` },
+  { wait: 300 },
+  { shot: 'tab-motor', full: false },
+  { js: `[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Impresión')?.click(); 'ok'` },
+  { wait: 300 },
+  // flujo hasta 140% -> debe salir el tope suave con confirmación
+  { setSlider: ['Flujo', 140] },
+  { wait: 500 },
+  { shot: 'confirm', full: false },
+]
 SCENARIOS.default = [
   { wait: 2500 },
   { shot: '01-inicio' },
@@ -77,6 +98,11 @@ try {
       const r = await cdp('Runtime.evaluate', { expression: `(async()=>{const ws=new WebSocket('ws://'+location.host+'/websocket');await new Promise(r=>ws.onopen=r);ws.send(JSON.stringify({jsonrpc:'2.0',id:1,method:'printer.gcode.script',params:{script:${JSON.stringify(s.gcode)}}}));await new Promise(r=>setTimeout(r,300));ws.close();return 'sent'})()`, awaitPromise: true, returnByValue: true })
       console.log('gcode:', s.gcode, r.result?.result?.value)
     }
+    if (s.setSlider) {
+      const [lbl, val] = s.setSlider
+      const r = await cdp('Runtime.evaluate', { expression: `(()=>{const row=[...document.querySelectorAll('.bks')].find(e=>e.textContent.includes(${JSON.stringify(lbl)}));if(!row)return 'no row';const inp=row.querySelector('input.num');if(!inp)return 'no num';inp.value=${val};inp.dispatchEvent(new Event('change',{bubbles:true}));return 'set'})()`, returnByValue: true })
+      console.log('slider:', r.result.result.value)
+    }
     if (s.mouse) await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: s.mouse[0], y: s.mouse[1] })
     if (s.key) {
       for (const type of ['keyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, code: s.key, key: s.key })
@@ -87,6 +113,8 @@ try {
       console.log('shot', `${OUT}/${s.shot}.png`)
     }
   }
+  const fit = await cdp('Runtime.evaluate', { expression: "JSON.stringify({scroll: document.body.scrollHeight, viewport: innerHeight, wide: document.body.scrollWidth})", returnByValue: true })
+  console.log('FIT', fit.result.result.value)
   ws.close()
 } finally {
   chrome.kill()

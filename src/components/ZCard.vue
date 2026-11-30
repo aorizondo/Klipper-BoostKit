@@ -8,8 +8,9 @@ const tab = ref<'baby' | 'off' | 'probe'>((localStorage.getItem('bk.ztab') as an
 watch(tab, (t) => localStorage.setItem('bk.ztab', t))
 
 const off = computed<number[]>(() => state.status.gcode_move?.homing_origin ?? [0, 0, 0, 0])
+const babAxis = ref<'X' | 'Y' | 'Z'>('Z')
 const z = computed(() => off.value[2] ?? 0)
-const baby = (d: number) => gcode(`SET_GCODE_OFFSET Z_ADJUST=${d} MOVE=1`)
+const baby = (d: number) => gcode(`SET_GCODE_OFFSET ${babAxis.value}_ADJUST=${d} MOVE=1`)
 async function saveZ() {
   const cmd = probeCfg.value ? 'Z_OFFSET_APPLY_PROBE' : 'Z_OFFSET_APPLY_ENDSTOP'
   if (await gcode(cmd)) state.saveConfigPending = true
@@ -60,9 +61,17 @@ const testz = [-1, -0.1, -0.05, -0.01, 0.01, 0.05, 0.1, 1]
     </div>
 
     <template v-if="tab === 'baby'">
+      <div class="row" style="margin-bottom:6px">
+        <span class="mute small">Eje</span>
+        <div class="seg mini">
+          <button v-for="a in ['Z', 'X', 'Y']" :key="a" :class="{ on: babAxis === a }" @click="babAxis = a as any">{{ a }}</button>
+        </div>
+        <span class="grow" />
+        <span class="mute small">Z = más lejos de la cama · X/Y = la boquilla sobre la pieza</span>
+      </div>
       <div class="baby">
         <button v-for="s in [...state.prefs.babySteps].reverse()" :key="'d' + s" class="btn sm dn" :disabled="!ready" @click="baby(-s)">−{{ s }}</button>
-        <span class="mid" title="− acerca la boquilla a la cama · + la aleja">|</span>
+        <span class="mid" :title="`ajuste actual ${babAxis}`">{{ babAxis }} {{ (off['XYZ'.indexOf(babAxis)] ?? 0).toFixed(3) }}</span>
         <button v-for="s in state.prefs.babySteps" :key="'u' + s" class="btn sm up" :disabled="!ready" @click="baby(s)">+{{ s }}</button>
       </div>
       <div class="row" style="margin-top: 8px">

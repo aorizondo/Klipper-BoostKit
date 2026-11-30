@@ -1,7 +1,7 @@
 <script setup lang="ts">
-// Gráficas apiladas con el mismo eje de tiempo (como un osciloscopio):
-// temperatura, velocidad, aceleración (ordenada vs medida), flujo,
-// acelerómetro y factores M220/M221. Pasa el ratón para leer todos a la vez.
+// Gráficas apiladas con el mismo eje de tiempo. Ocupa una fila entera:
+// ancho grande, panel redondeado, degradado bajo la línea, puntos de lectura
+// bajo el cursor y etiqueta de tiempo.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { state, heaters, prettyName } from '../store/printer'
 import { tele, tick, accelStream } from '../store/telemetry'
@@ -20,7 +20,7 @@ const lanes = computed<Lane[]>(() => [
     id: 'temp', title: 'Temperatura', unit: '°C',
     series: heaters.value.flatMap((h, i) => [
       { key: 'temp:' + h, label: prettyName(h), color: HEAT[i % HEAT.length], fmt: 1 },
-      { key: 'target:' + h, label: 'objetivo', color: HEAT[i % HEAT.length], dash: true, fmt: 0 },
+      { key: 'target:' + h, label: 'obj', color: HEAT[i % HEAT.length], dash: true, fmt: 0 },
     ]),
   },
   { id: 'vel', title: 'Velocidad', unit: 'mm/s', series: [{ key: 'vel', label: 'real', color: C.green, fmt: 1 }] },
@@ -43,7 +43,7 @@ const lanes = computed<Lane[]>(() => [
   {
     id: 'fac', title: 'Factores', unit: '%',
     series: [
-      { key: 'speed_f', label: 'velocidad', color: C.green, fmt: 0 },
+      { key: 'speed_f', label: 'vel', color: C.green, fmt: 0 },
       { key: 'flow_f', label: 'flujo', color: C.blue, fmt: 0 },
     ],
   },
@@ -54,7 +54,6 @@ const visible = ref<string[]>(saved.visible ?? ['temp', 'vel', 'acc', 'flow'])
 const minutes = ref<number>(saved.minutes ?? 5)
 const paused = ref(false)
 watch([visible, minutes], () => localStorage.setItem('bk.tele', JSON.stringify({ visible: visible.value, minutes: minutes.value })), { deep: true })
-
 function toggle(id: string) {
   const i = visible.value.indexOf(id)
   if (i >= 0) visible.value.splice(i, 1)
@@ -63,18 +62,18 @@ function toggle(id: string) {
 const shown = computed(() => lanes.value.filter((l) => visible.value.includes(l.id)))
 const missing = (l: Lane) => (l.needs === 'boostkit' && !hasBk.value) || (l.needs === 'chip' && !hasChip.value)
 
-// El acelerómetro solo emite mientras su gráfica está visible.
 const wantAccel = computed(() => visible.value.includes('adxl') || visible.value.includes('acc'))
 watch([wantAccel, hasChip, () => state.klippy], () => accelStream(wantAccel.value && state.klippy === 'ready'), { immediate: true })
 onBeforeUnmount(() => accelStream(false))
 
-// ------------------------------------------------------------- dibujo
 const cv = ref<HTMLCanvasElement>()
 const hoverX = ref<number | null>(null)
-const LANE_H = 74
-const HEAD = 15
-const L = 40
-const height = computed(() => shown.value.length * LANE_H)
+const BODY = 230            // altura fija del bloque de pistas: la tarjeta no crece
+const HEAD = 16
+const L = 46
+const R = 8
+const LANE_H = computed(() => Math.max(44, Math.min(72, BODY / Math.max(1, shown.value.length))))
+const height = computed(() => Math.round(LANE_H.value * shown.value.length))
 
 function niceMax(v: number) {
   if (!(v > 0)) return 1
@@ -83,6 +82,15 @@ function niceMax(v: number) {
   return 10 * p
 }
 const fmtNum = (v: number, d = 1) => (isFinite(v) ? v.toFixed(d) : '—')
+function roundRect(g: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+  g.beginPath()
+  g.moveTo(x + r, y)
+  g.arcTo(x + w, y, x + w, y + h, r)
+  g.arcTo(x + w, y + h, x, y + h, r)
+  g.arcTo(x, y + h, x, y, r)
+  g.arcTo(x, y, x + w, y, r)
+  g.closePath()
+}
 
 function draw() {
   const c = cv.value
@@ -103,9 +111,9 @@ function draw() {
   const t0 = tEnd - span
   let i0 = T.length
   while (i0 > 0 && T[i0 - 1] >= t0) i0--
-  const W = w - L - 4
+  const W = w - L - R
   const xOf = (t: number) => L + ((t - t0) / span) * W
-  // índice bajo el cursor
+
   let hi = T.length - 1
   if (hoverX.value !== null && T.length) {
     const th = t0 + ((hoverX.value - L) / W) * span
@@ -113,12 +121,12 @@ function draw() {
     while (lo < up) { const m = (lo + up) >> 1; if (T[m] < th) lo = m + 1; else up = m }
     hi = lo
   }
-  g.font = '10px ui-monospace, monospace'
+
   shown.value.forEach((lane, li) => {
-    const y0 = li * LANE_H
-    const top = y0 + HEAD + 3
-    const bot = y0 + LANE_H - 6
-    // máximo visible
+    const lh = LANE_H.value
+    const y0 = li * lh + 4
+    const top = y0 + HEAD + 4
+    const bot = y0 + lh - 6
     let mx = 0
     for (const s of lane.series) {
       const a = tele.s[s.key]
@@ -127,91 +135,154 @@ function draw() {
     }
     mx = niceMax(mx * 1.08)
     const yOf = (v: number) => bot - (v / mx) * (bot - top)
-    // fondo y rejilla
-    g.fillStyle = li % 2 ? 'rgba(255,255,255,0.012)' : 'rgba(255,255,255,0.025)'
-    g.fillRect(L, top, W, bot - top)
-    g.strokeStyle = '#262c34'
+
+    // panel de la pista
+    g.fillStyle = li % 2 ? 'rgba(255,255,255,.018)' : 'rgba(255,255,255,.032)'
+    roundRect(g, L - 6, y0, W + 12, lh - 8, 9)
+    g.fill()
+    g.strokeStyle = 'rgba(255,255,255,.05)'
+    g.stroke()
+
+    // rejilla
+    g.save()
+    g.setLineDash([3, 5])
+    g.strokeStyle = 'rgba(255,255,255,.07)'
     g.lineWidth = 1
-    for (const f of [0, 0.5, 1]) {
+    for (const f of [0.5, 1]) {
       const y = Math.round(yOf(mx * f)) + 0.5
-      g.beginPath(); g.moveTo(L, y); g.lineTo(L + W, y); g.stroke()
+      g.beginPath(); g.moveTo(L - 6, y); g.lineTo(L + W + 6, y); g.stroke()
     }
+    g.restore()
     g.fillStyle = '#6b7480'
+    g.font = '9.5px ui-monospace, monospace'
     g.textAlign = 'right'
-    g.fillText(mx >= 1000 ? (mx / 1000).toFixed(mx % 1000 ? 1 : 0) + 'k' : String(+mx.toFixed(2)), L - 4, top + 8)
-    g.fillText('0', L - 4, bot)
+    g.fillText(mx >= 1000 ? (mx / 1000).toFixed(mx % 1000 ? 1 : 0) + 'k' : String(+mx.toFixed(2)), L - 10, top + 7)
+    g.fillText('0', L - 10, bot)
+
+    // series con degradado + brillo
+    lane.series.forEach((s, si) => {
+      const a = tele.s[s.key]
+      if (!a) return
+      let pts: [number, number][] = []
+      for (let i = i0; i < a.length; i++) {
+        const v = a[i]
+        if (!isFinite(v)) { if (pts.length > 1) { drawSeg(g, pts, s, mx, yOf, xOf, lane, si, false, bot) } ; pts = []; continue }
+        pts.push([xOf(T[i]), yOf(v)])
+      }
+      if (pts.length > 1) drawSeg(g, pts, s, mx, yOf, xOf, lane, si, true, bot)
+    })
+
+    // etiqueta de pista
+    g.font = '600 11.5px Inter, system-ui, sans-serif'
+    g.fillStyle = '#d3d9e0'
     g.textAlign = 'left'
-    // título + lecturas
-    g.font = '600 11px Inter, system-ui, sans-serif'
-    g.fillStyle = '#c6ccd4'
-    g.fillText(lane.title, L, y0 + 11)
-    let x = L + g.measureText(lane.title).width + 8
+    g.fillText(lane.title, L + 2, y0 + 12)
+    let x = L + 2 + g.measureText(lane.title).width + 10
     g.font = '10.5px ui-monospace, monospace'
     if (missing(lane)) {
       g.fillStyle = '#6b7480'
-      g.fillText(lane.needs === 'chip' ? 'necesita [boostkit] accel_chip:' : 'necesita el extra [boostkit]', x, y0 + 11)
+      g.fillText(lane.needs === 'chip' ? 'falta [boostkit] accel_chip:' : 'falta el extra [boostkit]', x, y0 + 12)
     }
     for (const s of lane.series) {
       const a = tele.s[s.key]
-      const v = a ? a[hi] : NaN
+      const v = a?.[hi]
       if (s.dash && !(v > 0)) continue
       const txt = `${s.label} ${fmtNum(v, s.fmt ?? 1)}`
-      g.fillStyle = s.color
-      g.fillRect(x, y0 + 6, 8, s.dash ? 1 : 3)
-      g.fillStyle = s.dash ? '#8b94a0' : '#e7eaee'
-      g.fillText(txt, x + 11, y0 + 11)
-      x += g.measureText(txt).width + 22
+      g.fillStyle = s.dash ? '#8b94a0' : s.color
+      if (!s.dash) { g.fillRect(x, y0 + 7, 8, 3) }
+      else { g.fillRect(x, y0 + 8, 8, 1) }
+      g.fillStyle = s.dash ? '#8b94a0' : '#eef1f5'
+      g.fillText(txt, x + 11, y0 + 12)
+      x += g.measureText(txt).width + 20
     }
     g.fillStyle = '#6b7480'
-    g.fillText(lane.unit, Math.max(x, L + W - g.measureText(lane.unit).width), y0 + 11)
-    // series
-    g.save()
-    g.beginPath(); g.rect(L, top - 1, W, bot - top + 2); g.clip()
-    for (const s of lane.series) {
-      const a = tele.s[s.key]
-      if (!a) continue
-      g.beginPath()
-      g.setLineDash(s.dash ? [4, 4] : [])
-      g.strokeStyle = s.color
-      g.globalAlpha = s.dash ? 0.6 : 1
-      g.lineWidth = s.dash ? 1 : 1.6
-      let pen = false
-      for (let i = i0; i < a.length; i++) {
-        const v = a[i]
-        if (!isFinite(v)) { pen = false; continue }
-        const px = xOf(T[i]), py = yOf(v)
-        if (pen) g.lineTo(px, py)
-        else { g.moveTo(px, py); pen = true }
-      }
-      g.stroke()
-      if (!s.dash) {
-        // relleno suave bajo la primera serie
-        g.globalAlpha = 1
-      }
-    }
-    g.restore()
-    g.setLineDash([])
-    g.globalAlpha = 1
-  })
-  // eje de tiempo (abajo) y cursor
-  if (hoverX.value !== null && T.length && hi >= i0) {
-    const x = Math.round(xOf(T[hi])) + 0.5
-    g.strokeStyle = 'rgba(255,176,102,0.7)'
-    g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke()
-    const ago = (tEnd - T[hi]) / 1000
-    const lbl = ago < 1 ? 'ahora' : `-${ago >= 60 ? Math.floor(ago / 60) + 'm' + String(Math.round(ago % 60)).padStart(2, '0') : ago.toFixed(0) + 's'}`
-    g.fillStyle = '#ffb066'
-    g.font = '10px ui-monospace, monospace'
-    g.textAlign = x > w - 60 ? 'right' : 'left'
-    g.fillText(lbl, x + (x > w - 60 ? -4 : 4), h - 2)
+    g.textAlign = 'right'
+    g.fillText(lane.unit, L + W + 2, y0 + 12)
     g.textAlign = 'left'
+  })
+
+  // eje de tiempo abajo
+  g.font = '9.5px ui-monospace, monospace'
+  g.fillStyle = '#6b7480'
+  const stepSec = span <= 60000 ? 10 : span <= 300000 ? 30 : span <= 900000 ? 60 : 300
+  const lastSec = Math.floor(tEnd / 1000)
+  for (let s = lastSec - (span / 1000) + 1; s <= lastSec; s += stepSec) {
+    if (s % stepSec !== 0) continue
+    const x = xOf(s * 1000)
+    if (x < L - 10) continue
+    const ago = lastSec - s
+    const lbl = ago < 1 ? 'ahora' : ago >= 60 ? `-${Math.floor(ago / 60)}m${String(ago % 60).padStart(2, '0')}` : `-${ago}s`
+    g.fillText(lbl, Math.min(x, w - 30), h - 2)
+    g.strokeStyle = 'rgba(255,255,255,.08)'
+    g.beginPath(); g.moveTo(x, h - 14); g.lineTo(x, h - 11); g.stroke()
+  }
+
+  // cursor
+  if (hoverX.value !== null && T.length && hi >= i0 && hi < T.length) {
+    const x = Math.round(xOf(T[hi])) + 0.5
+    g.strokeStyle = 'rgba(255,176,102,.55)'
+    g.lineWidth = 1
+    g.beginPath(); g.moveTo(x, 4); g.lineTo(x, h - 14); g.stroke()
+    shown.value.forEach((lane, li) => {
+      const lh = LANE_H.value
+      const top = li * lh + 4 + HEAD + 4
+      const bot = li * lh + 4 + lh - 6
+      let mx = 0
+      for (const s of lane.series) {
+        const arr = tele.s[s.key]
+        if (!arr) continue
+        for (let i = i0; i < arr.length; i++) if (arr[i] > mx) mx = arr[i]
+      }
+      mx = niceMax(mx * 1.08)
+      const yOf = (v: number) => bot - (v / mx) * (bot - top)
+      for (const s of lane.series) {
+        const v = tele.s[s.key]?.[hi]
+        if (!isFinite(v) || (s.dash && !(v > 0))) continue
+        g.beginPath()
+        g.arc(x, yOf(v), 3.4, 0, Math.PI * 2)
+        g.fillStyle = s.color
+        g.fill()
+        g.strokeStyle = '#0e1013'
+        g.lineWidth = 1.5
+        g.stroke()
+      }
+    })
   }
 }
 
-let raf = 0
-function schedule() {
-  if (!raf) raf = requestAnimationFrame(() => { raf = 0; draw() })
+function drawSeg(g: CanvasRenderingContext2D, pts: [number, number][], s: Series, _mx: number, yOf: any, xOf: any, lane: Lane, si: number, fill: boolean, base: number) {
+  g.save()
+  if (fill && !s.dash) {
+    const grad = g.createLinearGradient(0, base - 40, 0, base)
+    grad.addColorStop(0, hexA(s.color, 0.28))
+    grad.addColorStop(1, hexA(s.color, 0.02))
+    g.beginPath()
+    g.moveTo(pts[0][0], base)
+    for (const p of pts) g.lineTo(p[0], p[1])
+    g.lineTo(pts[pts.length - 1][0], base)
+    g.closePath()
+    g.fillStyle = grad
+    g.fill()
+  }
+  g.beginPath()
+  for (let i = 0; i < pts.length; i++) (i ? g.lineTo : g.moveTo).call(g, pts[i][0], pts[i][1])
+  g.setLineDash(s.dash ? [4, 4] : [])
+  g.globalAlpha = s.dash ? 0.65 : 1
+  g.strokeStyle = s.color
+  g.lineWidth = s.dash ? 1.1 : 1.7
+  g.lineJoin = 'round'
+  g.lineCap = 'round'
+  if (!s.dash && si === 0) { g.shadowColor = hexA(s.color, 0.55); g.shadowBlur = 6 }
+  g.stroke()
+  g.restore()
 }
+function hexA(hex: string, a: number) {
+  const n = parseInt(hex.slice(1), 16)
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`
+}
+
+let raf = 0
+function schedule() { if (!raf) raf = requestAnimationFrame(() => { raf = 0; draw() }) }
 watch(tick, () => !paused.value && schedule())
 watch([shown, minutes, hoverX, paused], schedule, { deep: true })
 let ro: ResizeObserver | undefined
@@ -219,7 +290,7 @@ onMounted(() => { ro = new ResizeObserver(schedule); ro.observe(cv.value!); sche
 onBeforeUnmount(() => ro?.disconnect())
 function onMove(ev: MouseEvent) {
   const r = cv.value!.getBoundingClientRect()
-  hoverX.value = ev.clientX - r.left >= L ? ev.clientX - r.left : null
+  hoverX.value = ev.clientX - r.left >= L - 6 ? ev.clientX - r.left : null
 }
 </script>
 
@@ -235,6 +306,8 @@ function onMove(ev: MouseEvent) {
     </h2>
     <div class="chips">
       <button v-for="l in lanes" :key="l.id" class="chip" :class="{ on: visible.includes(l.id) }" @click="toggle(l.id)">{{ l.title }}</button>
+      <span class="grow" />
+      <span class="mute small">pasa el ratón por encima para leer todos a la vez</span>
     </div>
     <canvas ref="cv" :style="{ height: height + 'px' }" @mousemove="onMove" @mouseleave="hoverX = null" />
   </section>
@@ -242,8 +315,8 @@ function onMove(ev: MouseEvent) {
 
 <style scoped>
 canvas { width: 100%; display: block; cursor: crosshair; }
-.chips { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 6px; }
-.chip { background: transparent; border: 1px solid var(--line); border-radius: 99px; padding: 1px 9px; font-size: 11.5px; color: var(--mute); cursor: pointer; }
+.chips { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; margin-bottom: 6px; }
+.chip { background: transparent; border: 1px solid var(--line); border-radius: 99px; padding: 1px 10px; font-size: 11.5px; color: var(--mute); cursor: pointer; }
 .chip.on { border-color: color-mix(in srgb, var(--accent) 60%, var(--line)); color: var(--text); background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .seg.mini button { padding: 2px 8px; font-size: 11.5px; }
 </style>

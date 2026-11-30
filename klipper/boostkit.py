@@ -138,12 +138,19 @@ class BoostKit:
             self.accel = AccelMonitor(self.printer, chip,
                                       config.getfloat('accel_timeout', 30., minval=5.))
         self.filament_area = None
+        # tope por eje: [X, Y, Z] en mm/s y mm/s²; 0 = sin tope (por defecto)
+        self.axis_velocity = [
+            config.getfloat('axis_velocity_' + a, 0., minval=0.) for a in 'xyz']
+        self.axis_accel = [
+            config.getfloat('axis_accel_' + a, 0., minval=0.) for a in 'xyz']
         self.last = {}
         self.next_time = 0.
         self.printer.register_event_handler('klippy:ready', self._ready)
         gcode = self.printer.lookup_object('gcode')
         gcode.register_command('BK_ACCEL_MONITOR', self.cmd_BK_ACCEL_MONITOR,
                                desc="BoostKit: stream the accelerometer for the web chart")
+        gcode.register_command('AXIS_LIMIT', self.cmd_AXIS_LIMIT,
+                               desc="BoostKit: per-axis velocity/accel caps")
 
     def _ready(self):
         self.mcu = self.printer.lookup_object('mcu')
@@ -155,6 +162,10 @@ class BoostKit:
             self.filament_area = math.pi * (float(d) / 2.) ** 2
         if self.accel is not None:
             self.accel.lookup()
+        try:
+            self._apply_axis_limits()
+        except Exception:
+            logging.exception("boostkit: per-axis limits not installed")
 
     # --- accelerometer API for other extras
     def suspend_accel(self):
@@ -169,6 +180,52 @@ class BoostKit:
         if self.accel is None:
             raise gcmd.error("BoostKit: add accel_chip: to [boostkit]")
         self.accel.set_enabled(bool(gcmd.get_int('ENABLE', 1)))
+
+    # --- velocidad/aceleración por eje (Klipper no lo trae)
+    def _apply_axis_limits(self):
+        """Cap por eje sobre kin.check_move. 0 = sin tope (por defecto)."""
+        kin = self.printer.lookup_object('toolhead').get_kinematics()
+        if getattr(kin, '_bk_checked', False):
+            return
+        orig = kin.check_move
+
+        def check_move(move):
+            orig(move)
+            for i in (0, 1, 2):
+                v = self.axis_velocity[i]
+                a = self.axis_accel[i]
+                d = move.axes_d[i]
+                if not v and not a:
+                    continue
+                if not d or abs(d) < 1e-9:
+                    continue
+                # misma fórmula que cartesian.check_move usa para Z:
+                # limita el componente de ese eje, no el vector entero
+                ratio = move.move_d / abs(d)
+                if v and a:
+                    move.limit_speed(v * ratio, a * ratio)
+                elif v:
+                    move.limit_speed(v * ratio, float('inf'))
+                else:
+                    move.limit_speed(float('inf'), a * ratio)
+
+        kin._bk_checked = True
+        kin.check_move = check_move
+
+    def cmd_AXIS_LIMIT(self, gcmd):
+        axis = gcmd.get('AXIS', '').upper()
+        if axis not in ('X', 'Y', 'Z'):
+            raise gcmd.error("AXIS must be X, Y or Z")
+        i = 'XYZ'.index(axis)
+        if gcmd.get('VELOCITY', None) is not None:
+            self.axis_velocity[i] = gcmd.get_float('VELOCITY', minval=0.)
+        if gcmd.get('ACCEL', None) is not None:
+            self.axis_accel[i] = gcmd.get_float('ACCEL', minval=0.)
+        if gcmd.get('ENABLE', None) is not None:
+            self.axis_velocity[i] = self.axis_accel[i] = 0.
+        gcmd.respond_info("%s velocity=%s accel=%s" % (
+            axis, self.axis_velocity[i] or 'sin tope',
+            self.axis_accel[i] or 'sin tope'))
 
     # --- trapq telemetry
     def _window(self, name, print_time):
@@ -206,6 +263,8 @@ class BoostKit:
             logging.exception("boostkit: telemetry")
         if self.accel is not None:
             st['accel_chip'] = dict(self.accel.stats)
+        st['axis_limits'] = {
+            'velocity': list(self.axis_velocity), 'accel': list(self.axis_accel)}
         self.last = st
         return st
 

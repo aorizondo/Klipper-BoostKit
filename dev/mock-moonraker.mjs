@@ -16,6 +16,7 @@ const S = {
   toolhead: {
     position: [0, 0, 0, 0], homed_axes: '', max_velocity: 150, max_accel: 2500, square_corner_velocity: 5,
     axis_minimum: LIM.min, axis_maximum: LIM.max, print_time: 0,
+    minimum_cruise_ratio: 0.5,
   },
   motion_report: { live_position: [0, 0, 0, 0], live_velocity: 0 },
   gcode_move: {
@@ -30,7 +31,11 @@ const S = {
   probe: { last_query: false, last_z_result: 0 },
   manual_probe: { is_active: false, z_position: null, z_position_lower: null, z_position_upper: null },
   'gcode_macro _SONDA': { deployed: false, pending: 0 },
-  boostkit: { velocity: 0, velocity_peak: 0, accel: 0, accel_peak: 0, e_velocity: 0, flow: 0, flow_peak: 0, accel_chip: { enabled: false } },
+  boostkit: { velocity: 0, velocity_peak: 0, accel: 0, accel_peak: 0, e_velocity: 0, flow: 0, flow_peak: 0, accel_chip: { enabled: false },
+    axis_limits: { velocity: [0, 0, 0], accel: [0, 0, 0] } },
+  'output_pin _vref_xy': { value: 0.85 / 1.986 },
+  'output_pin _vref_z': { value: 0.75 / 1.986 },
+  'output_pin _vref_e': { value: 0.8 / 1.986 },
 }
 const settings = {
   printer: { kinematics: 'cartesian', max_velocity: 150, max_accel: 2500, square_corner_velocity: 5 },
@@ -40,6 +45,9 @@ const settings = {
   stepper_y: { position_min: -60, position_max: 320, position_endstop: -60 },
   stepper_z: { position_min: -2, position_max: 110 },
   boostkit: { accel_chip: 'adxl345_i2c cabezal' },
+  'output_pin _vref_xy': { scale: 1.986, pwm: true, cycle_time: 0.0001 },
+  'output_pin _vref_z': { scale: 1.986, pwm: true, cycle_time: 0.0001 },
+  'output_pin _vref_e': { scale: 1.986, pwm: true, cycle_time: 0.0001 },
 }
 let accelOn = 0 // ms de la última petición BK_ACCEL_MONITOR
 let savePending = false
@@ -184,12 +192,6 @@ async function run(line) {
       if (p.SMOOTH_TIME !== undefined) S.extruder.smooth_time = +p.SMOOTH_TIME
       say(`// pressure_advance: ${S.extruder.pressure_advance.toFixed(6)}\n// pressure_advance_smooth_time: ${S.extruder.smooth_time.toFixed(6)}`)
       return
-    case 'SET_VELOCITY_LIMIT':
-      if (p.VELOCITY) S.toolhead.max_velocity = +p.VELOCITY
-      if (p.ACCEL) S.toolhead.max_accel = +p.ACCEL
-      if (p.SQUARE_CORNER_VELOCITY) S.toolhead.square_corner_velocity = +p.SQUARE_CORNER_VELOCITY
-      say(`// max_velocity: ${S.toolhead.max_velocity}\n// max_accel: ${S.toolhead.max_accel}`)
-      return
     case 'QUERY_PROBE': say(`// probe: ${S.probe.last_query ? 'TRIGGERED' : 'open'}`); return
     case 'PROBE': {
       if (S.toolhead.homed_axes !== 'xyz') throw new GError('Must home before probe')
@@ -244,6 +246,32 @@ async function run(line) {
       accelOn = +(p.ENABLE ?? 1) ? Date.now() : 0
       if (!accelOn) S.boostkit.accel_chip = { enabled: false }
       return
+    case 'SET_PIN': {
+      const name = 'output_pin ' + (p.PIN ?? '')
+      if (S[name]) S[name].value = +(p.VALUE ?? 0)
+      return
+    }
+    case 'SET_TMC_CURRENT': return
+    case 'AXIS_LIMIT': {
+      const i = 'XYZ'.indexOf(String(p.AXIS ?? '').toUpperCase())
+      if (i < 0) throw new GError('AXIS must be X, Y or Z')
+      const al = S.boostkit.axis_limits
+      if (p.ENABLE !== undefined) { al.velocity[i] = 0; al.accel[i] = 0 }
+      else {
+        if (p.VELOCITY !== undefined) al.velocity[i] = +p.VELOCITY
+        if (p.ACCEL !== undefined) al.accel[i] = +p.ACCEL
+      }
+      say(`// ${p.AXIS} velocity=${al.velocity[i] || 'sin tope'} accel=${al.accel[i] || 'sin tope'}`)
+      return
+    }
+    case 'SET_VELOCITY_LIMIT': {
+      if (p.VELOCITY) S.toolhead.max_velocity = +p.VELOCITY
+      if (p.ACCEL) S.toolhead.max_accel = +p.ACCEL
+      if (p.SQUARE_CORNER_VELOCITY) S.toolhead.square_corner_velocity = +p.SQUARE_CORNER_VELOCITY
+      if (p.MINIMUM_CRUISE_RATIO !== undefined) S.toolhead.minimum_cruise_ratio = +p.MINIMUM_CRUISE_RATIO
+      say(`// max_velocity: ${S.toolhead.max_velocity}\n// max_accel: ${S.toolhead.max_accel}`)
+      return
+    }
     case 'HELP': say('// Available extended commands:\n// SET_GCODE_OFFSET\n// PROBE\n// ... (simulador)'); return
     case 'M503': say('// (simulador) M503'); return
     default: throw new GError(`Unknown command:"${cmd}"`)

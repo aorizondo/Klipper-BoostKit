@@ -4,6 +4,8 @@ import { state, heaters, sensors, gcode, prettyName, ready, savePrefs } from '..
 import BkSlider from './BkSlider.vue'
 
 const maxOf = (h: string) => state.settings[h]?.max_temp ?? 300
+const capOf = (h: string) => ({ soft: Math.round(maxOf(h) - 10), hard: maxOf(h) })
+const jumpOf = (h: string) => (h === 'heater_bed' ? 30 : 45)
 const presetsOf = (h: string) =>
   h.startsWith('extruder') ? [0, 180, 200, 210, 230, 250] : h === 'heater_bed' ? [0, 50, 60, 70, 80, 100] : [0, 40, 60]
 const hasBed = computed(() => heaters.value.includes('heater_bed'))
@@ -45,7 +47,10 @@ function delPreset(i: number) {
       v-for="h in heaters" :key="h" :label="prettyName(h) + ' ' + ((state.status[h]?.power ?? 0) * 100).toFixed(0) + '%'"
       unit="°" :min="0" :max="maxOf(h)" :step="1"
       :value="state.status[h]?.temperature ?? 0" :target="state.status[h]?.target ?? 0"
-      :presets="presetsOf(h)" :disabled="!ready" @commit="(v) => setTemp(h, v)"
+      :presets="presetsOf(h)" :disabled="!ready"
+      :cap="capOf(h)" :jump="jumpOf(h)"
+      :confirm="(v) => `${prettyName(h)} a ${v}°. Límite de la config: ${maxOf(h)}°. ¿Seguro?`"
+      @commit="(v) => setTemp(h, v)"
     />
     <div class="row presets">
       <span v-for="(p, i) in state.prefs.presets" :key="p.name" class="chip">
