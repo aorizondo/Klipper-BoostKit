@@ -14,6 +14,7 @@ const HEAT = [C.orange, C.blue, C.pink, C.yellow]
 
 const hasBk = computed(() => state.objects.includes('boostkit'))
 const hasChip = computed(() => !!state.settings.boostkit?.accel_chip)
+const chipSuspended = computed(() => !!state.status.boostkit?.accel_chip?.suspended)
 
 const lanes = computed<Lane[]>(() => [
   {
@@ -182,6 +183,11 @@ function draw() {
     if (missing(lane)) {
       g.fillStyle = '#6b7480'
       g.fillText(lane.needs === 'chip' ? 'falta [boostkit] accel_chip:' : 'falta el extra [boostkit]', x, y0 + 12)
+    } else if (lane.needs === 'chip' && chipSuspended.value) {
+      const txt = '‖ chip en uso (homing/sonda)'
+      g.fillStyle = '#e0b341'
+      g.fillText(txt, x, y0 + 12)
+      x += g.measureText(txt).width + 20
     }
     for (const s of lane.series) {
       const a = tele.s[s.key]

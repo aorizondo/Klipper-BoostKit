@@ -16,7 +16,10 @@
 #   #accel_timeout: 30                 # s without keepalive before it stops
 #
 # BK_ACCEL_MONITOR ENABLE=1|0   start/stop streaming the accelerometer. The web
-#   panel re-sends ENABLE=1 as a keepalive while the chart is visible.
+#   panel re-sends ENABLE=1 as a keepalive while the chart is visible. While a
+#   long command holds the G-code queue the keepalive cannot arrive, so it
+#   never times out then (SHAPER_CALIBRATE shares the chip: both get data).
+#   accel_chip.suspended = true while another extra has the chip reprogrammed.
 # Other extras that reprogram the chip (crash homing, nozzle probe) must call
 # suspend_accel()/resume_accel() around it (accel_endstop.py does).
 #
@@ -38,10 +41,12 @@ class AccelMonitor:
         self.last_keepalive = 0.
         self.samples = []         # (time, x, y, z) of the last window
         self.stats = {'enabled': False}
+        self.gcode_mutex = None
 
     def lookup(self):
         if self.chip is None:
             self.chip = self.printer.lookup_object(self.chip_name)
+            self.gcode_mutex = self.printer.lookup_object('gcode').get_mutex()
         return self.chip
 
     def _handle_batch(self, msg):
@@ -56,8 +61,13 @@ class AccelMonitor:
                 cut += 1
             del self.samples[:cut]
             self._update_stats()
-        reactor = self.printer.get_reactor()
-        if reactor.monotonic() - self.last_keepalive > self.timeout:
+        now = self.printer.get_reactor().monotonic()
+        if self.gcode_mutex is not None and self.gcode_mutex.test():
+            # A long command (SHAPER_CALIBRATE, G28, PROBE_ACCURACY...) holds
+            # the G-code queue: the web keepalive (a G-code) is waiting behind
+            # it, so do not take its absence as "nobody is watching".
+            self.last_keepalive = now
+        elif now - self.last_keepalive > self.timeout:
             logging.info("boostkit: accelerometer monitor timed out")
             self.enabled = self.running = False
             self.stats = {'enabled': False}

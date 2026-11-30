@@ -79,7 +79,14 @@ export function accelStream(on: boolean) {
   clearInterval(keep)
   if (!state.objects.includes('boostkit') || !state.settings.boostkit?.accel_chip) return
   if (on) {
-    const send = () => gcode('BK_ACCEL_MONITOR ENABLE=1', { quiet: true, silent: true })
+    // Un keepalive a la vez: si Klipper está ocupado (SHAPER_CALIBRATE, G28…)
+    // se queda en cola y no hay que amontonar más detrás.
+    let pending = false
+    const send = () => {
+      if (pending) return
+      pending = true
+      gcode('BK_ACCEL_MONITOR ENABLE=1', { quiet: true, silent: true }).finally(() => { pending = false })
+    }
     send()
     keep = window.setInterval(send, 15000)
   } else gcode('BK_ACCEL_MONITOR ENABLE=0', { quiet: true, silent: true })

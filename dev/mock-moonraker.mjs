@@ -50,6 +50,7 @@ const settings = {
   'output_pin _vref_e': { scale: 1.986, pwm: true, cycle_time: 0.0001 },
 }
 let accelOn = 0 // ms de la última petición BK_ACCEL_MONITOR
+let accelBusyUntil = 0
 let savePending = false
 const db = {}
 const tempHist = { extruder: { temperatures: [], targets: [], powers: [] } }
@@ -242,6 +243,9 @@ async function run(line) {
     case 'RESUME': S.print_stats.state = 'printing'; S.pause_resume.is_paused = false; return
     case 'CANCEL_PRINT': S.print_stats.state = 'cancelled'; S.virtual_sdcard.is_active = false; return
     case 'MOCK_PRINT': Object.assign(S.print_stats, { state: 'printing', filename: 'benchy_0.2mm_PETG.gcode' }); S.virtual_sdcard.progress = 0; S.virtual_sdcard.is_active = true; return
+    case 'MOCK_ACCEL_BUSY': // simula homing por choque / sonda con el chip reprogramado
+      accelBusyUntil = Date.now() + 1000 * +(p.S ?? 8)
+      return
     case 'BK_ACCEL_MONITOR':
       accelOn = +(p.ENABLE ?? 1) ? Date.now() : 0
       if (!accelOn) S.boostkit.accel_chip = { enabled: false }
@@ -364,7 +368,9 @@ setInterval(() => {
     velocity: +v.toFixed(2), velocity_peak: +(v * 1.1).toFixed(2), accel: +a.toFixed(1), accel_peak: +a.toFixed(1),
     e_velocity: +ev.toFixed(3), flow: +(ev * area).toFixed(2), flow_peak: +(ev * area * 1.15).toFixed(2),
   })
-  if (accelOn && Date.now() - accelOn < 30000) {
+  if (accelOn && Date.now() < accelBusyUntil) {
+    bk.accel_chip = { enabled: true, suspended: true }
+  } else if (accelOn && Date.now() - accelOn < 30000) {
     const k = a / S.toolhead.max_accel
     const n = () => (Math.random() - 0.5) * 2
     bk.accel_chip = {

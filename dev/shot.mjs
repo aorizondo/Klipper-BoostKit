@@ -27,6 +27,15 @@ SCENARIOS.tele = [
   { shot: 'tele-1600x900', full: false },
   { shot: 'tele-full' },
 ]
+SCENARIOS.accelbusy = [
+  { js: `localStorage.setItem('bk.tele', JSON.stringify({visible:['vel','adxl'],minutes:1})); location.reload(); 'ok'` },
+  { wait: 2500 },
+  { gcode: 'MOCK_PRINT' },
+  { wait: 8000 },
+  { gcode: 'MOCK_ACCEL_BUSY S=10' },
+  { wait: 4000 },
+  { shot: 'accel-busy', full: false },
+]
 SCENARIOS.check = [
   { js: `[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Motores')?.click(); 'ok'` },
   { wait: 400 },
